@@ -1,0 +1,23 @@
+ETW Unit Control for Empire: Total War 1.5.0.0 (unofficial)
+===========================================================
+
+Install
+  Copy dinput8.dll into the game folder, next to Empire.exe, and start the game.
+  etw_unitcontrol.log appears next to Empire.exe and lists which parts are active.
+
+Uninstall
+  Delete dinput8.dll from the game folder.
+
+Controls (battle)
+  Ctrl + right-drag             rotate the selected unit(s) in place
+  Ctrl + Alt + left-drag        the same, on the left mouse button
+  Alt + left-drag on a unit     move it, with a preview at the pointer
+    ... then hold Ctrl          freeze the position; mouse left/right turns the unit
+  W A S D                       move the camera during these drags
+
+Also included: a fix for the end-of-turn crash after a lost election with no
+minister candidates (for example turn 9 of Empire II 5.0, Ragusa).
+
+Safety
+  dinput8.dll is a "proxy DLL" and runs with all the rights of your Windows
+  account. Only use one from a source you trust.
