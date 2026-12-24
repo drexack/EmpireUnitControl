@@ -15,8 +15,13 @@ Controls (battle)
     ... then hold Ctrl          freeze the position; mouse left/right turns the unit
   W A S D                       move the camera during these drags
 
-Also included: a fix for the end-of-turn crash after a lost election with no
-minister candidates (for example turn 9 of Empire II 5.0, Ragusa).
+Also included, for the campaign:
+  - a fix for the end-of-turn crash after a lost election with no minister
+    candidates (for example turn 9 of Empire II 5.0, Ragusa)
+  - a fix for AI turns that get slower and slower in long sessions
+
+This replaces EmpireElectionFix and EmpireSlowTurnFix. Do not install them as
+well: only one dinput8.dll can be in the game folder.
 
 Safety
   dinput8.dll is a "proxy DLL" and runs with all the rights of your Windows

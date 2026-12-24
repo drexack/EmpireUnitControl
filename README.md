@@ -2,7 +2,8 @@
 
 Modern unit control for the battles of **Empire: Total War 1.5.0.0** (Steam): rotate units in place and
 drag them to a new position with a live preview, in the style of later Total War games. It also contains
-a fix for a campaign crash after lost elections.
+two campaign fixes: one for a crash after lost elections, and one for AI turns that get slower and slower in
+long sessions.
 
 Status: work in progress, tested on one machine with a modded campaign (Imperial Splendour, Expanded Map /
 Empire II).
@@ -20,6 +21,9 @@ facing after a rotate; group rotation turns around the selection's centre, not t
 | **…then hold Ctrl** (during an Alt-drag) | The position freezes and the pointer is held in place; move the mouse left to turn counter-clockwise, right to turn clockwise. Release Ctrl to keep moving with the new facing. |
 | **W A S D** | Keep moving the camera during all of these drags. |
 
+A unit that is still marching keeps the formation you ordered (width, depth and facing) when you drag it, not the
+one it happens to have on the way. A unit that is attacking or was pushed away from its line is taken as it stands.
+
 Everything else, including plain Ctrl+left-click and Alt+left-drag on empty ground (box select), behaves as
 in the unmodded game. In deployment, the game still refuses positions outside the deployment zone.
 
@@ -31,6 +35,20 @@ Ragusa. The mod lets the game create the missing candidates first, or keeps the 
 that's impossible. The same fix is also available on its own as
 [EmpireElectionFix](https://github.com/drexack/EmpireElectionFix). Don't install both: they're both a
 `dinput8.dll`.
+
+## Campaign: slow turn fix
+
+In long sessions, AI turns can get slower and slower, up to minutes in which the game looks frozen. The game
+keeps short texts in one block of memory. When the block is nearly full, the game tidies it again for almost
+every new text, instead of making it bigger. The mod doubles the block when it is still more than three quarters
+full after tidying.
+
+In a modded test campaign of 60 turns played by the AI, the same change cut the longest AI phase from 332 s to
+133 s, and the average from 98 s to 88 s. AI turns that are slow for other reasons don't get faster. The game
+still uses more memory the longer it runs, so restarting it now and then remains a good idea.
+
+The same fix is also available on its own as [EmpireSlowTurnFix](https://github.com/drexack/EmpireSlowTurnFix).
+Don't install both: they're both a `dinput8.dll`.
 
 ## Install
 

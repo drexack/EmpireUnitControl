@@ -11,6 +11,9 @@
 //                           pointer, keeping facing and width; release to order it there. Holding Ctrl
 //                           during the drag freezes the position and turns the units about their centre.
 //
+// Campaign fixes: the crash after a lost election without minister candidates, and AI turns that get slower and
+// slower in long sessions.
+//
 
 #define DIRECTINPUT_VERSION 0x0800
 #define WIN32_LEAN_AND_MEAN
@@ -20,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdarg>
+#include <cstring>
 #include <share.h>
 
 typedef unsigned int u32;
@@ -87,8 +91,13 @@ static const u32 CTL_ALTMODE = 0x3B0;
 static const u32 CTL_SEL = 0x3D4;
 static const u32 UNIT_POS = 0x284;       // unit: formation-line centre x, y, z
 static const u32 UNIT_WIDTH = 0x298;     // unit: formation width (m)
+static const u32 UNIT_ANGLE = 0x29C;      // unit: ordered direction, 65536 = full turn: line direction = (cos, -sin)
+static const u32 UNIT_ORDERS = 0x304, ORDER_SIZE = 0x8C, ORDER_SLOTS = 10;   // unit: ring of orders; +8 in a slot: its type
+static const u32 UNIT_ORDER_COUNT = 0x87C, UNIT_ORDER_FIRST = 0x880;         // orders not yet done, slot of the current one
+static const u32 ORDER_FORM_LINE = 0x012156A0;                               // type: march to a line and form up on it
 static const u32 UNIT_FORM = 0xA28;      // unit: -> formation object (shared by the unit's soldiers)
 static const u32 FORM_RIGHT = 0x654;     // formation object: line direction x, z (facing = (-z, x))
+static const u32 FORM_CENTRE = 0x634, FORM_SIZE = 0x64C;   // formation object: where the men are now: centre x, z; width, depth
 static const u32 EXEC_SITE = 0x006086BE, EXEC_FN = 0x00605F30;
 static const u32 PREV_SITE = 0x0064518B, PREV_FN = 0x0058F350;
 static const u32 PREV_VALID = 0x00605D40, PREV_PUSH = 0x004559D0;
@@ -102,6 +111,7 @@ static const u32 KBD_STATE = 0x014C3730, KBD_PREV = 0x014C3830; // 256-byte key 
 static const u32 DRAGKIND_SITE = 0x00645045, DRAGKIND_FN = 0x005D4570;  // drag kind: 0 = line drag, 5 = too short, 1-3 = target
 static const u32 PREVOK_SITE = 0x00645062, PREVOK_FN = 0x00761370;      // (sel list)->can preview(cursor pick)
 static const u32 CTL_HOVER = 0x504;
+static const u32 INVIEW_SITE = 0x005D469B, INVIEW_FN = 0x01018430;      // is the drag's end point on screen?
 static const u32 ELECT_SITE_A = 0x0088DBA9, ELECT_SITE_B = 0x0088DDCB, ELECT_SCORE_FN = 0x008B04C0;
 
 static bool PickRead(u32 pk, float& x, float& z)
@@ -126,8 +136,18 @@ static void PickWrite(u32 pk, float x, float z)
 // ---------------------------------------------------------------- unit geometry
 // One selected unit: formation-line centre C, width W and line direction r (the unit's "right" vector;
 // the unit faces r rotated by +90 degrees, i.e. (-r.z, r.x)).
-struct UnitGeo { u32 unit; float cx, cz, w, rx, rz; bool hasDir; };
+// A unit marching to its ordered line: all of it is the ordered formation, not what the men look like on the way.
+// (ax, az) is where the men are now, d the depth of the formation at width w.
+struct UnitGeo { u32 unit; float cx, cz, w, rx, rz; bool hasDir; float ax, az, d; bool hasNow, marching; };
+static const float MOVED_DIST = 4.0f;    // men further than this from their line: not standing on it
 static const int MAX_UNITS = 64;
+
+static bool IsMarching(u32 unit)
+{
+    u32 n = 0, first = 0, type = 0;
+    return ReadU32(unit + UNIT_ORDER_COUNT, n) && n && n <= ORDER_SLOTS && ReadU32(unit + UNIT_ORDER_FIRST, first) &&
+           first < ORDER_SLOTS && ReadU32(unit + UNIT_ORDERS + first * ORDER_SIZE + 8, type) && type == ORDER_FORM_LINE;
+}
 
 static bool ReadUnitGeo(u32 unit, UnitGeo& g)
 {
@@ -140,7 +160,24 @@ static bool ReadUnitGeo(u32 unit, UnitGeo& g)
     u32 form = 0; float rx, rz;
     if (ReadU32(unit + UNIT_FORM, form) && form && ReadF(form + FORM_RIGHT, rx) && ReadF(form + FORM_RIGHT + 4, rz)) {
         float l = sqrtf(rx * rx + rz * rz);
-        if (l > 0.9f && l < 1.1f) { g.rx = rx / l; g.rz = rz / l; g.hasDir = true; }
+        if (l > 0.9f && l < 1.1f) {
+            g.rx = rx / l; g.rz = rz / l; g.hasDir = true;
+            u32 a = 0;                          // the direction above is the current one
+            if (IsMarching(unit) && ReadU32(unit + UNIT_ANGLE, a)) {
+                float t = (float)(short)(a & 0xFFFF) * (3.14159265f / 32768.0f);
+                g.rx = cosf(t); g.rz = -sinf(t); g.marching = true;
+            }
+        }
+        float aw, ad;
+        if (g.w > 0 && ReadF(form + FORM_CENTRE, g.ax) && ReadF(form + FORM_CENTRE + 4, g.az) &&
+            ReadF(form + FORM_SIZE, aw) && ReadF(form + FORM_SIZE + 4, ad) && fabsf(g.ax) < 1e5f && fabsf(g.az) < 1e5f &&
+            aw > 0 && aw < 500.0f && ad > 0 && ad < 500.0f) {
+            g.d = fminf(aw * ad / g.w, 100.0f);  // the same men on the ordered width
+            g.hasNow = true;
+            // not marching to a line but away from the last one (attacking, pushed back): the line is where the men are
+            float lx = g.ax - g.rz * g.d * 0.5f, lz = g.az + g.rx * g.d * 0.5f;
+            if (g.hasDir && !g.marching && (lx - g.cx) * (lx - g.cx) + (lz - g.cz) * (lz - g.cz) > MOVED_DIST * MOVED_DIST) { g.cx = lx; g.cz = lz; }
+        }
     }
     return true;
 }
@@ -257,8 +294,8 @@ static void RotCapture(u32 ctl)
         u32 unit = 0;
         if (!ReadU32(arr + i * 4, unit) || !ReadUnitGeo(unit, g_rot.units[i])) { Log("  could not read unit %u", i); return; }
         UnitGeo& g = g_rot.units[i];
-        Log("  unit %08X centre (%.2f, %.2f) width %.2f dir %s(%.3f, %.3f)", unit, g.cx, g.cz, g.w,
-            g.hasDir ? "" : "unknown ", g.rx, g.rz);
+        Log("  unit %08X centre (%.2f, %.2f) width %.2f dir %s(%.3f, %.3f)%s", unit, g.cx, g.cz, g.w,
+            g.hasDir ? "" : "unknown ", g.rx, g.rz, g.marching ? " [marching there]" : "");
         if ((cnt > 1 || g_rot.mode == MODE_MOVE) && (!g.hasDir || g.w <= 0)) { Log("  unit %u has no usable facing/width: passing the drag through", i); return; }
     }
     if (g_rot.mode == MODE_MOVE) {
@@ -296,6 +333,29 @@ static bool RotDir(float& dx, float& dz, float& len)
     return true;
 }
 
+// The grabbed unit may still be on its way to its ordered line. Then the ordered formation has to be brought to the
+// pointer: put its block (which lies behind the line) where the men are now, and further to the pointer if that is
+// outside the ordered block. The other units of a group keep their ordered places relative to it.
+static void BringToPointer()
+{
+    for (int i = 0; i < g_rot.n; ++i) {
+        const UnitGeo& u = g_rot.units[i];
+        if (u.unit != g_rot.wantUnit || !u.marching || !u.hasNow) continue;
+        float fx = -u.rz, fz = u.rx, h = u.d * 0.5f;            // facing, half depth
+        float bx = u.cx - fx * h, bz = u.cz - fz * h;           // centre of the ordered block
+        float dx = u.ax - bx, dz = u.az - bz;
+        if (dx * dx + dz * dz < MOVED_DIST * MOVED_DIST) return;
+        float px = g_rot.sx - u.ax, pz = g_rot.sz - u.az;       // grab point, seen from the centre
+        float r = px * u.rx + pz * u.rz, f = px * fx + pz * fz, hw = u.w * 0.5f;
+        float er = r - fminf(fmaxf(r, -hw), hw), ef = f - fminf(fmaxf(f, -h), h);
+        g_rot.offX += dx + u.rx * er + fx * ef;
+        g_rot.offZ += dz + u.rz * er + fz * ef;
+        Log("  unit %08X is on the move: men at (%.2f, %.2f), ordered line at (%.2f, %.2f), brought to the pointer by (%.2f, %.2f)",
+            u.unit, u.ax, u.az, u.cx, u.cz, g_rot.offX, g_rot.offZ);
+        return;
+    }
+}
+
 // Move mode, once per frame: the units follow the pointer (offset = cursor - grab point). While Ctrl is
 // held the offset is frozen, the cursor is held in place and moving the mouse left/right turns the units
 // counter-clockwise/clockwise; releasing Ctrl keeps that facing and the units follow the pointer again.
@@ -306,6 +366,7 @@ static void MoveUpdate()
     if (!g_rot.moveInit) {
         g_rot.moveInit = true;
         g_rot.bx = g_rot.sx; g_rot.bz = g_rot.sz;
+        BringToPointer();
     }
     if (ctrl && !g_rot.rotPhase) {
         g_rot.offX += g_rot.rx - g_rot.bx; g_rot.offZ += g_rot.rz - g_rot.bz;
@@ -553,6 +614,20 @@ static void* __fastcall CmdHook(void* self, void* edx, int flag, u32 a2, u32 bat
     return r;
 }
 
+// The game turns an order whose line ends off-screen into a plain move to that end point. The line of a turned unit can
+// end off-screen although the pointer is not, so for our own orders the end point always counts as in view.
+static bool g_ordering = false;   // ExecHook is running one of our rewritten orders
+typedef int (__fastcall* InViewFn_t)(void* frustum, void* edx, void* seg);
+static int __fastcall InViewHook(void* frustum, void* edx, void* seg)
+{
+    int r = ((InViewFn_t)INVIEW_FN)(frustum, edx, seg);
+    if (g_ordering && (r == 1 || r == 2)) {
+        Log("    line end is off-screen: treating it as in view");
+        return 0;
+    }
+    return r;
+}
+
 // Running a command: for a rotate-drag, run it once per unit with the handler's unit list cut down to
 // that unit and the picks set to that unit's rotated line. The order copies the unit list, so pointing
 // the list into the original array for one entry and restoring it afterwards is safe.
@@ -598,8 +673,10 @@ static void __fastcall ExecHook(void* cmdp, void* edx, u32 ctl)
         PickWrite(cur, lines[i].x1, lines[i].z1);
         if (ctlCur && ctlCur != cur) PickWrite(ctlCur, lines[i].x1, lines[i].z1);
         Log("    unit %08X -> line (%.2f, %.2f)-(%.2f, %.2f)", geo[i].unit, lines[i].x0, lines[i].z0, lines[i].x1, lines[i].z1);
+        g_ordering = true;
         __try { ((ExecFn_t)EXEC_FN)(cmdp, edx, ctl); }
         __except (EXCEPTION_EXECUTE_HANDLER) { Log("    exception while ordering unit %u", i); }
+        g_ordering = false;
     }
     *(u32*)(h + 0x28) = cnt; *(u32*)(h + 0x2C) = arr;
     *(BYTE*)(ctl + CTL_ALTMODE) = altMode;
@@ -733,6 +810,69 @@ static void PatchCall(u32 site, u32 target)
     VirtualProtect((void*)site, 5, old, &old);
     FlushInstructionCache(GetCurrentProcess(), (void*)site, 5);
 }
+
+// ---------------------------------------------------------------- campaign: slow turns
+// The game keeps its narrow strings in one memory block per thread. When the block is full, the game tidies it, which
+// walks every entry, and it makes the block bigger only if tidying freed nothing at all. Names of rebuilt interface
+// parts pile up in it turn after turn. Once it is nearly full, tidying frees a few bytes, they are used up at once,
+// and the game tidies again for almost every new string. If the block is still more than three quarters full after
+// tidying, double it right away, the same way the game does it. (The same fix as in EmpireSlowTurnFix.)
+static const u32 TIDY_CALL = 0x004B8A28, TIDY_FN = 0x004B9F70, STORE_TLS_INDEX = 0x0132EB60;
+static const BYTE TIDY_BEFORE[] = { 0x3B, 0x08, 0x0F, 0x82, 0x3E, 0x01, 0x00, 0x00, 0x6A, 0x00 };
+static const u32 MAX_GROW_FROM = 0x10000000;       // never double a block of 256 MB or more
+
+struct TextEntry { BYTE* text; WORD len, room; int refs; };
+struct TextStore { u32 cap; BYTE *start, *cur, *end, *settled; u32 pad[3]; TextEntry* entries; u32 count; };
+
+typedef void (__cdecl* TidyFn_t)(int);
+static TidyFn_t g_tidy = nullptr;       // what the call went to before: TIDY_FN, or another mod's wrapper around it
+
+static void GrowTextStore(TextStore* s)
+{
+    u32 cap = s->cap * 2;
+    BYTE* old = s->start;
+    BYTE* b = (BYTE*)HeapAlloc(GetProcessHeap(), 0, cap);
+    if (!b) { Log("no memory for a %u byte text store, left as it is", cap); return; }
+    memcpy(b, old, s->end - old);
+    for (u32 i = 0; i < s->count; i++)
+        if (s->entries[i].refs >= 0) s->entries[i].text = b + (s->entries[i].text - old);
+    s->cur = b + (s->cur - old);
+    s->settled = b + (s->settled - old);
+    s->start = b; s->cap = cap; s->end = b + cap;
+    HeapFree(GetProcessHeap(), 0, old);
+    if (cap >= 0x100000) Log("text store enlarged to %u bytes (%u entries)", cap, s->count);
+}
+
+static void __cdecl TidyAndGrow(int how)
+{
+    g_tidy(how);
+    TextStore* s = (TextStore*)TlsGetValue(*(DWORD*)STORE_TLS_INDEX);
+    if (s && s->end == s->start + s->cap && s->cap < MAX_GROW_FROM && (u32)(s->cur - s->start) > s->cap / 4 * 3) GrowTextStore(s);
+}
+
+static bool TidyCodeIsExpected()
+{
+    __try {
+        const BYTE* c = (const BYTE*)TIDY_CALL;
+        return !memcmp(c - sizeof TIDY_BEFORE, TIDY_BEFORE, sizeof TIDY_BEFORE) && c[0] == 0xE8;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+static void InstallSlowTurnFix()
+{
+    if ((size_t)GetModuleHandleW(nullptr) != 0x400000 || !TidyCodeIsExpected()) {
+        Log("text store code differs: slow turn fix disabled");
+        return;
+    }
+    u32 target = TIDY_CALL + 5 + *(const int*)(TIDY_CALL + 1);
+    if (target != TIDY_FN) Log("another mod already redirects the tidy call (to %08X), building on it", target);
+    g_tidy = (TidyFn_t)target;
+    PatchCall(TIDY_CALL, (u32)TidyAndGrow);
+    Log("slow turn fix active");
+}
+
+// ---------------------------------------------------------------- unit control and election hooks
 static bool g_hooksOn = false;
 static void InstallHooks()
 {
@@ -756,6 +896,8 @@ static void InstallHooks()
         PatchCall(ELECT_SITE_A, (u32)ElectScoreHook);
         PatchCall(ELECT_SITE_B, (u32)ElectScoreHook);
     } else Log("election call sites differ: election crash guard disabled");
+    if (CheckCall(INVIEW_SITE, INVIEW_FN)) PatchCall(INVIEW_SITE, (u32)InViewHook);
+    else Log("view check call site differs: rotates whose line ends off-screen become moves");
     if (CheckCall(KBD_SITE, KBD_FN)) PatchCall(KBD_SITE, (u32)KbdHook);
     else Log("keyboard poll call site differs: camera keys stay blocked while dragging");
     g_hooksOn = true;
@@ -902,11 +1044,12 @@ BOOL WINAPI DllMain(HMODULE self, DWORD reason, LPVOID)
         DisableThreadLibraryCalls(self);
         InitializeCriticalSection(&g_logLock);
         OpenLog(self);
-        Log("ETW Unit Control loaded (rotate in place: Ctrl+right-drag / Ctrl+Alt+left-drag; move: Alt+left-drag on a unit)");
+        Log("ETW Unit Control 1.1 loaded (rotate in place: Ctrl+right-drag / Ctrl+Alt+left-drag; move: Alt+left-drag on a unit)");
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
         const wchar_t* base = wcsrchr(exe, L'\\'); base = base ? base + 1 : exe;
         if (_wcsicmp(base, L"Empire.exe") == 0) {
             InstallHooks();
+            InstallSlowTurnFix();
             CloseHandle(CreateThread(nullptr, 0, WindowWatcher, nullptr, 0, nullptr));
         } else {
             Log("host is %ls, not Empire.exe: proxy only", base);
