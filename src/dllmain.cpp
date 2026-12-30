@@ -84,8 +84,12 @@ static bool ReadF(u32 addr, float& v)
 }
 
 // ---------------------------------------------------------------- game addresses (Empire.exe 1.5.0.0)
-static const u32 LINE_SITE = 0x0064515F, LINE_FN = 0x005D43A0;
-static const u32 CMD_SITE1 = 0x00614007, CMD_SITE2 = 0x00614072, CMD_FN = 0x00580320;
+// The addresses below are for an Empire.exe loaded at 0x400000, its preferred address. The Steam exe allows Windows to
+// load it elsewhere (ASLR), and then everything in it moves by the same distance.
+static const u32 EXE_BASE = (u32)GetModuleHandleW(nullptr);
+static u32 At(u32 address) { return address - 0x00400000 + EXE_BASE; }
+static const u32 LINE_SITE = At(0x0064515F), LINE_FN = At(0x005D43A0);
+static const u32 CMD_SITE1 = At(0x00614007), CMD_SITE2 = At(0x00614072), CMD_FN = At(0x00580320);
 static const u32 CTL_DRAG = 0x31C;
 static const u32 CTL_ALTMODE = 0x3B0;
 static const u32 CTL_SEL = 0x3D4;
@@ -94,25 +98,25 @@ static const u32 UNIT_WIDTH = 0x298;     // unit: formation width (m)
 static const u32 UNIT_ANGLE = 0x29C;      // unit: ordered direction, 65536 = full turn: line direction = (cos, -sin)
 static const u32 UNIT_ORDERS = 0x304, ORDER_SIZE = 0x8C, ORDER_SLOTS = 10;   // unit: ring of orders; +8 in a slot: its type
 static const u32 UNIT_ORDER_COUNT = 0x87C, UNIT_ORDER_FIRST = 0x880;         // orders not yet done, slot of the current one
-static const u32 ORDER_FORM_LINE = 0x012156A0;                               // type: march to a line and form up on it
+static const u32 ORDER_FORM_LINE = At(0x012156A0);                               // type: march to a line and form up on it
 static const u32 UNIT_FORM = 0xA28;      // unit: -> formation object (shared by the unit's soldiers)
 static const u32 FORM_RIGHT = 0x654;     // formation object: line direction x, z (facing = (-z, x))
 static const u32 FORM_CENTRE = 0x634, FORM_SIZE = 0x64C;   // formation object: where the men are now: centre x, z; width, depth
-static const u32 EXEC_SITE = 0x006086BE, EXEC_FN = 0x00605F30;
-static const u32 PREV_SITE = 0x0064518B, PREV_FN = 0x0058F350;
-static const u32 PREV_VALID = 0x00605D40, PREV_PUSH = 0x004559D0;
-static const u32 PREV_DTOR1 = 0x005AA910, PREV_DTOR2 = 0x005AA960;
-static const u32 GAME_ALLOC = 0x00FF6630, GAME_FREE = 0x01167823;
-static const u32 ANGLE_FN = 0x005D4780;
+static const u32 EXEC_SITE = At(0x006086BE), EXEC_FN = At(0x00605F30);
+static const u32 PREV_SITE = At(0x0064518B), PREV_FN = At(0x0058F350);
+static const u32 PREV_VALID = At(0x00605D40), PREV_PUSH = At(0x004559D0);
+static const u32 PREV_DTOR1 = At(0x005AA910), PREV_DTOR2 = At(0x005AA960);
+static const u32 GAME_ALLOC = At(0x00FF6630), GAME_FREE = At(0x01167823);
+static const u32 ANGLE_FN = At(0x005D4780);
 static const u32 CMD_HANDLER = 4;
-static const u32 HOVER_SITE = 0x00641FBF, HOVER_FN = 0x00648980;
-static const u32 KBD_SITE = 0x0047A670, KBD_FN = 0x00D537F0;   // per frame: keyboard poll (DirectInput GetDeviceState)
-static const u32 KBD_STATE = 0x014C3730, KBD_PREV = 0x014C3830; // 256-byte key state (DIK codes), previous frame's copy
-static const u32 DRAGKIND_SITE = 0x00645045, DRAGKIND_FN = 0x005D4570;  // drag kind: 0 = line drag, 5 = too short, 1-3 = target
-static const u32 PREVOK_SITE = 0x00645062, PREVOK_FN = 0x00761370;      // (sel list)->can preview(cursor pick)
+static const u32 HOVER_SITE = At(0x00641FBF), HOVER_FN = At(0x00648980);
+static const u32 KBD_SITE = At(0x0047A670), KBD_FN = At(0x00D537F0);   // per frame: keyboard poll (DirectInput GetDeviceState)
+static const u32 KBD_STATE = At(0x014C3730), KBD_PREV = At(0x014C3830); // 256-byte key state (DIK codes), previous frame's copy
+static const u32 DRAGKIND_SITE = At(0x00645045), DRAGKIND_FN = At(0x005D4570);  // drag kind: 0 = line drag, 5 = too short, 1-3 = target
+static const u32 PREVOK_SITE = At(0x00645062), PREVOK_FN = At(0x00761370);      // (sel list)->can preview(cursor pick)
 static const u32 CTL_HOVER = 0x504;
-static const u32 INVIEW_SITE = 0x005D469B, INVIEW_FN = 0x01018430;      // is the drag's end point on screen?
-static const u32 ELECT_SITE_A = 0x0088DBA9, ELECT_SITE_B = 0x0088DDCB, ELECT_SCORE_FN = 0x008B04C0;
+static const u32 INVIEW_SITE = At(0x005D469B), INVIEW_FN = At(0x01018430);      // is the drag's end point on screen?
+static const u32 ELECT_SITE_A = At(0x0088DBA9), ELECT_SITE_B = At(0x0088DDCB), ELECT_SCORE_FN = At(0x008B04C0);
 
 static bool PickRead(u32 pk, float& x, float& z)
 {
@@ -718,7 +722,7 @@ static bool __fastcall PrevOkHook(void* list, void* edx, u32 pick)
 // Election guard. Called with ecx = government object (election+4); the election object is the caller's EBP.
 // candidate list. If there aren't that many candidates, report the government as re-elected (score 50).
 // a lost election draws, we call that same refill; inside the election each later draw is preceded by a refill.
-static const u32 POOL_REFILL_FN = 0x00891830;
+static const u32 POOL_REFILL_FN = At(0x00891830);
 typedef void (__fastcall* PoolRefillFn_t)(u32 gov, u32 edx, u32 flag);
 static bool PoolCanRefill(u32 gov)
 {
@@ -817,7 +821,7 @@ static void PatchCall(u32 site, u32 target)
 // parts pile up in it turn after turn. Once it is nearly full, tidying frees a few bytes, they are used up at once,
 // and the game tidies again for almost every new string. If the block is still more than three quarters full after
 // tidying, double it right away, the same way the game does it. (The same fix as in EmpireSlowTurnFix.)
-static const u32 TIDY_CALL = 0x004B8A28, TIDY_FN = 0x004B9F70, STORE_TLS_INDEX = 0x0132EB60;
+static const u32 TIDY_CALL = At(0x004B8A28), TIDY_FN = At(0x004B9F70), STORE_TLS_INDEX = At(0x0132EB60);
 static const BYTE TIDY_BEFORE[] = { 0x3B, 0x08, 0x0F, 0x82, 0x3E, 0x01, 0x00, 0x00, 0x6A, 0x00 };
 static const u32 MAX_GROW_FROM = 0x10000000;       // never double a block of 256 MB or more
 
@@ -861,7 +865,7 @@ static bool TidyCodeIsExpected()
 
 static void InstallSlowTurnFix()
 {
-    if ((size_t)GetModuleHandleW(nullptr) != 0x400000 || !TidyCodeIsExpected()) {
+    if (!TidyCodeIsExpected()) {
         Log("text store code differs: slow turn fix disabled");
         return;
     }
@@ -1044,10 +1048,11 @@ BOOL WINAPI DllMain(HMODULE self, DWORD reason, LPVOID)
         DisableThreadLibraryCalls(self);
         InitializeCriticalSection(&g_logLock);
         OpenLog(self);
-        Log("ETW Unit Control 1.1 loaded (rotate in place: Ctrl+right-drag / Ctrl+Alt+left-drag; move: Alt+left-drag on a unit)");
+        Log("ETW Unit Control 1.2 loaded (rotate in place: Ctrl+right-drag / Ctrl+Alt+left-drag; move: Alt+left-drag on a unit)");
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
         const wchar_t* base = wcsrchr(exe, L'\\'); base = base ? base + 1 : exe;
         if (_wcsicmp(base, L"Empire.exe") == 0) {
+            Log("Empire.exe loaded at %08X", EXE_BASE);
             InstallHooks();
             InstallSlowTurnFix();
             CloseHandle(CreateThread(nullptr, 0, WindowWatcher, nullptr, 0, nullptr));

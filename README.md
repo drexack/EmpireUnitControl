@@ -74,6 +74,10 @@ compare the checksum published with a release, or read the source and build it y
 
 - Only for `Empire.exe` 1.5.0.0. Each part checks the exact game code it changes before patching it. On
   any other version, those parts stay off and the log says so.
+- Works with Steam's original `Empire.exe`, which Windows can load at changing addresses, and with exes that a map mod has
+  patched. Versions before 1.2 switched themselves off when the game wasn't loaded at `0x400000`.
+- Works together with Empire Improvement Project (EIP, tested with 0.9.11-beta). EIP has the same election crash fix and
+  skips its own when this one is there.
 - Saves are not changed in format.
 
 ## Building
