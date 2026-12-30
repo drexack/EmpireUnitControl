@@ -5,6 +5,9 @@ drag them to a new position with a live preview, in the style of later Total War
 two campaign fixes: one for a crash after lost elections, and one for AI turns that get slower and slower in
 long sessions.
 
+Playing Napoleon: Total War? Use [Napoleon Unit Control](https://github.com/drexack/NapoleonUnitControl), the same battle
+controls for that game.
+
 Status: work in progress, tested on one machine with a modded campaign (Imperial Splendour, Expanded Map /
 Empire II).
 
